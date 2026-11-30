@@ -180,8 +180,8 @@
             <h2 class="section__title">${esc(t("Applications", "应用导航"))}</h2>
             <p class="section__lede">${esc(
               t(
-                "Choose an application below. The original resume editor is one app among several.",
-                "从下方选择应用。原简历编辑器只是其中一个功能。"
+                "Choose an application below. The original resume editor is one app among several. This is an intentionally odd forum-like blog site where contributors can submit reference material or development logs for personal use; the repository keeps content free of personal watermarks and personal information.",
+                "从下方选择应用。原简历编辑器只是其中一个功能。这是一个看起来很奇怪的类论坛的博客网站，贡献者可以提交相关资料或开发日志到博客中供个人使用，本仓库可以确保无个人水印和个人信息。"
               )
             )}</p>
           </div>

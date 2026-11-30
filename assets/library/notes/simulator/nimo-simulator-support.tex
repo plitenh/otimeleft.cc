@@ -1,0 +1,234 @@
+\documentclass[UTF8,a4paper,11pt,fontset=fandol]{ctexart}
+
+\usepackage[margin=2.25cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!45!black,
+  citecolor=blue!45!black,
+  urlcolor=blue!55!black
+}
+\setlist{itemsep=0.32em,topsep=0.32em}
+\renewcommand{\arraystretch}{1.24}
+\setlength{\emergencystretch}{2.5em}
+\setlength{\tabcolsep}{4pt}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{NIMO 模拟器支持设计}
+\author{模拟器能力抽象}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+本文描述一种面向 NIMO 设备的可脚本化模拟器。模拟器把设备能力组织成不可变
+\code{profile}，并通过统一的脚本句柄暴露显示、音频、触摸、抬头、错误、扫描与连接
+状态控制。目标是让上层应用在没有真机、BLE 适配器和外网的本地开发与 CI 环境中，
+稳定复现 NIMO 的业务路径。
+\end{abstract}
+
+\tableofcontents
+
+\section{目标与边界}
+
+NIMO 模拟器需要同时覆盖开发调试与 CI 两类场景：
+
+\begin{itemize}
+  \item 开发侧：在普通应用运行环境中模拟 NIMO，快速验证搜索、连接、显示、麦克风、
+        手势、抬头与断连重连。
+  \item CI 侧：关闭更新检查和网络行为，使用短时序与确定性的注入事件，保证用例可重复。
+  \item 边界：模拟器只验证宿主逻辑与事件契约，不替代真实 BLE、射频、声学链路和
+        NIMO 固件行为。
+\end{itemize}
+
+\section{总体结构}
+
+模拟器由三部分组成：
+
+\begin{enumerate}
+  \item \textbf{能力描述}：\code{SimulatedDeviceProfile} 描述显示、音频、连接、
+        行为与扫描参数，所有字段均为平台无关数据。
+  \item \textbf{运行实例}：内部模拟设备按 profile 初始化可观察状态，并复用统一
+        事件通道发送与真机一致的公共事件。
+  \item \textbf{脚本句柄}：\code{SimulatedGlasses} 是公开的脚本接口，应用和测试
+        只依赖该接口注入事件或读取转录。
+\end{enumerate}
+
+\section{Profile 模型}
+
+Profile 是 NIMO 模拟器的唯一事实来源。调用方创建或复制一个 profile，即可控制本次
+模拟的显示网格、音频能力、连接时序、离线行为与扫描结果。
+
+\begin{verbatim}
+data class SimulatedDeviceProfile(
+    val name: String,
+    val display: SimulatedDisplay,
+    val audio: SimulatedAudio,
+    val connection: SimulatedConnection,
+    val behavior: SimulatedBehavior,
+    val scan: SimulatedScan,
+)
+\end{verbatim}
+
+\subsection*{显示}
+
+\begin{itemize}
+  \item \code{width}：显示宽度。
+  \item \code{height}：显示高度。
+  \item \code{lineHeight}：文本行高。
+  \item \code{charWidth}：字符宽度。
+\end{itemize}
+
+\subsection*{音频}
+
+\begin{itemize}
+  \item \code{hasMic}：是否带麦克风。
+  \item \code{source}：默认麦克风来源。
+  \item \code{sampleRate}：采样率。
+  \item \code{frameDurationMs}：帧时长。
+  \item \code{streamMode}：\code{STEADY}、\code{SILENCE} 或 \code{STALL}。
+\end{itemize}
+
+\subsection*{连接}
+
+\begin{itemize}
+  \item \code{initialConnected}：初始连接状态。
+  \item \code{timing}：\code{INSTANT}、\code{SLOW} 或 \code{STALLED}。
+  \item \code{disconnectReason}：默认断开原因。
+\end{itemize}
+
+\subsection*{行为}
+
+\begin{itemize}
+  \item \code{offline}：是否完全离线。
+  \item \code{updateCheckEnabled}：是否允许更新检查。
+  \item \code{batteryPercent}：初始电量。
+\end{itemize}
+
+\subsection*{扫描}
+
+\begin{itemize}
+  \item \code{outcome}：\code{FOUND} 或 \code{NOT_FOUND}。
+  \item \code{address}、\code{rssi}、\code{projectName}：被发现的设备信息。
+\end{itemize}
+
+\section{脚本接口}
+
+脚本句柄只暴露公共行为，不暴露内部状态对象。调用方通过 \code{connectSimulated}
+获得句柄。
+
+\begin{verbatim}
+interface SimulatedGlasses {
+    fun displayTranscript(): List<SimulatedDisplayEvent>
+    fun clearDisplayTranscript()
+
+    fun injectMicPcm(pcm: ByteArray)
+    fun injectMicPcm(source: String, pcm: ByteArray)
+    fun injectMicLc3(frames: ByteArray)
+
+    fun injectTouch(gesture: TouchGesture)
+    fun injectHeadUp(headUp: Boolean)
+    fun injectError(error: String, code: String? = null)
+
+    fun setScanOutcome(outcome: SimulatedScanOutcome)
+    fun setBluetoothReady(ready: Boolean)
+    fun setConnectionTiming(timing: SimulatedConnectionTiming)
+    fun setAudioStreamMode(mode: SimulatedAudioStreamMode)
+
+    fun simulateDisconnect(reason: String = "simulated")
+    fun simulateReconnect()
+}
+\end{verbatim}
+
+\section{显示转录}
+
+显示命令按调用顺序记录为事件，而不是只覆盖一个字符串。这样应用可以断言历史显示
+序列。
+
+\begin{verbatim}
+CLEAR
+TEXT
+TEXT_WALL
+DOUBLE_TEXT_WALL
+BITMAP
+\end{verbatim}
+
+每个事件保留其文本、上下行文本或图像数据，供测试读取。\code{clearDisplayTranscript}
+只清空转录，不改变当前连接状态。
+
+\section{音频注入}
+
+\begin{itemize}
+  \item \code{injectMicPcm(pcm)} 使用 profile 中配置的默认麦克风来源。
+  \item \code{injectMicPcm(source, pcm)} 显式标记来源，便于验证音频路由。
+  \item \code{injectMicLc3(frames)} 走合成 LC3 音频路径。
+  \item 只有 \code{STREAM\_MODE=STEADY} 时才放行注入；\code{SILENCE} 和
+        \code{STALL} 用于模拟静音或阻塞。
+\end{itemize}
+
+\section{连接与扫描状态机}
+
+连接时序决定 \code{simulateReconnect} 和 \code{connectById} 的行为：
+
+\begin{itemize}
+  \item \code{INSTANT}：立即进入连接状态。
+  \item \code{SLOW}：保留为后续延迟连接。
+  \item \code{STALLED}：保持在断开或 pending，不复位句柄。
+\end{itemize}
+
+\code{simulateDisconnect} 只更新可观察连接状态，不销毁模拟设备句柄；因此显示转录
+和后续注入仍可继续使用。
+
+\section{NIMO 预设}
+
+内置 \code{nimo()} profile 面向 NIMO 应用开发和 CI：
+
+\begin{itemize}
+  \item 名称：\code{NIMO Simulator}。
+  \item 显示：\code{500x220}，行高 \code{20}，字符宽 \code{10}。
+  \item 音频：\code{hasMic=true}，采样率 \code{16000}，帧时长 \code{10ms}，
+        默认 \code{STEADY}。
+  \item 连接：初始连接，\code{INSTANT} 时序。
+  \item 行为：离线、关闭更新检查、电量 \code{100}。
+  \item 扫描：\code{FOUND}，地址 \code{00:00:00:00:00:00}。
+\end{itemize}
+
+\section{CI 使用方式}
+
+\begin{enumerate}
+  \item 使用 \code{nimo()} 或基于其 \code{copy} 出的定制 profile 创建模拟器。
+  \item 对显示、音频、触摸、抬头、错误和断连重连分别注入事件并断言公共事件。
+  \item 对网络相关路径使用 \code{offline=true} 和
+        \code{updateCheckEnabled=false}，避免外网请求。
+  \item 对重连和故障注入使用确定性的连接时序，避免依赖真实定时器。
+\end{enumerate}
+
+\section{跨端一致性}
+
+公共 profile 与脚本接口保持平台无关的数据形状。移动端各平台的
+\code{connectSimulated(profile)} 返回同一逻辑句柄，只负责平台侧的序列化与事件桥接；
+能力字段、默认值和事件名称保持签名一致。
+
+\section{验证与结论}
+
+验证重点集中在：
+
+\begin{itemize}
+  \item profile 非法值在连接前失败，不进入运行状态。
+  \item 显示转录保持调用顺序。
+  \item PCM 注入显式保留来源标签。
+  \item 触摸、抬头、错误均使用公共事件形状。
+  \item 扫描结果可被脚本切换。
+  \item 连接状态在断开、重连与 stalled 模式下保持一致。
+\end{itemize}
+
+该设计把 NIMO 模拟器从“只写日志”提升为“可配置、可注入、可断言”的测试装置，
+同时避免把真实 BLE 与固件行为混入应用层测试。
+
+\end{document}

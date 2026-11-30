@@ -6,6 +6,7 @@ window.PORTFOLIO_CATALOG = {
     { id: "nix", label: "Nix", labelEn: "Nix" },
     { id: "fanet", label: "FANET", labelEn: "FANET" },
     { id: "paper", label: "论文阅读", labelEn: "Papers" },
+    { id: "simulator", label: "模拟器", labelEn: "Simulator" },
     { id: "llm-safety", label: "大模型安全", labelEn: "LLM Safety" },
   ],
 
@@ -128,6 +129,19 @@ window.PORTFOLIO_CATALOG = {
       tags: ["Nix", "EDA tools"],
       files: [
         { label: "Note", href: "assets/library/notes/nix/nix-eda-toolchain.md" },
+      ],
+    },
+    {
+      id: "nimo-simulator-support",
+      category: "simulator",
+      title: "NIMO 模拟器支持",
+      titleEn: "NIMO simulator support",
+      summary:
+        "面向 NIMO 的可脚本化模拟器设计：profile 能力描述、显示转录、音频/触摸/错误注入、扫描与断连重连。",
+      tags: ["NIMO", "simulator", "CI"],
+      files: [
+        { label: "PDF", href: "assets/library/notes/simulator/nimo-simulator-support.pdf" },
+        { label: "TeX", href: "assets/library/notes/simulator/nimo-simulator-support.tex" },
       ],
     },
     {
